@@ -1,0 +1,346 @@
+diff --git a/src/backend/tty.rs b/src/backend/tty.rs
+index 3629a15f..3061fcd4 100644
+--- a/src/backend/tty.rs
++++ b/src/backend/tty.rs
+@@ -8,7 +8,7 @@ use std::path::Path;
+ use std::rc::Rc;
+ use std::sync::{Arc, Mutex};
+ use std::time::Duration;
+-use std::{io, mem};
++use std::{env, io, mem};
+ 
+ use anyhow::{anyhow, bail, ensure, Context};
+ use bytemuck::{bytes_of_mut, cast_slice_mut};
+@@ -53,6 +53,7 @@ use smithay::reexports::wayland_protocols;
+ use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
+ use smithay::utils::{DeviceFd, Transform};
+ use smithay::wayland::dmabuf::{DmabufFeedback, DmabufFeedbackBuilder, DmabufGlobal};
++use smithay::wayland::drm_syncobj::{supports_syncobj_eventfd, DrmSyncobjState};
+ use smithay::wayland::drm_lease::{
+     DrmLease, DrmLeaseBuilder, DrmLeaseRequest, DrmLeaseState, LeaseRejected,
+ };
+@@ -890,6 +891,23 @@ impl Tty {
+                 );
+             assert!(self.dmabuf_global.replace(dmabuf_global).is_none());
+ 
++            // Explicit sync: clients send a fence point with each buffer instead of relying on
++            // implicit sync, which NVIDIA doesn't have. Needs syncobj eventfd (kernel 6.6+, and
++            // NVIDIA 560+). NIRI_DISABLE_DRM_SYNCOBJ=1 turns it off.
++            if niri.drm_syncobj_state.is_none() {
++                if env::var_os("NIRI_DISABLE_DRM_SYNCOBJ").is_some_and(|v| v != "0") {
++                    info!("explicit sync disabled by NIRI_DISABLE_DRM_SYNCOBJ");
++                } else if supports_syncobj_eventfd(&device_fd) {
++                    info!("enabling explicit sync (linux-drm-syncobj-v1)");
++                    niri.drm_syncobj_state = Some(DrmSyncobjState::new::<State>(
++                        &niri.display_handle,
++                        device_fd.clone(),
++                    ));
++                } else {
++                    info!("explicit sync unsupported: the primary GPU has no syncobj eventfd");
++                }
++            }
++
+             // Update the dmabuf feedbacks for all surfaces.
+             for (node, device) in self.devices.iter_mut() {
+                 for surface in device.surfaces.values_mut() {
+@@ -1203,6 +1221,11 @@ impl Tty {
+                     }
+                 }
+ 
++                if let Some(syncobj_state) = niri.drm_syncobj_state.take() {
++                    niri.display_handle
++                        .remove_global::<State>(syncobj_state.into_global());
++                }
++
+                 // Disable and destroy the dmabuf global.
+                 if let Some(global) = self.dmabuf_global.take() {
+                     niri.dmabuf_state
+diff --git a/src/handlers/compositor.rs b/src/handlers/compositor.rs
+index aba1509e..fcffcaff 100644
+--- a/src/handlers/compositor.rs
++++ b/src/handlers/compositor.rs
+@@ -3,7 +3,6 @@ use std::collections::hash_map::Entry;
+ use niri_ipc::PositionChange;
+ use smithay::backend::renderer::utils::on_commit_buffer_handler;
+ use smithay::input::pointer::{CursorImageStatus, CursorImageSurfaceData};
+-use smithay::reexports::calloop::Interest;
+ use smithay::reexports::wayland_server::protocol::wl_buffer;
+ use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
+ use smithay::reexports::wayland_server::{Client, Resource};
+@@ -21,6 +20,7 @@ use super::xdg_shell::add_mapped_toplevel_pre_commit_hook;
+ use crate::handlers::XDG_ACTIVATION_TOKEN_TIMEOUT;
+ use crate::layout::{ActivateWindow, AddWindowTarget, LayoutElement as _};
+ use crate::niri::{CastTarget, ClientState, LockState, State};
++use crate::utils::buffer_ready::{buffer_ready_blocker, pending_acquire_point};
+ use crate::utils::transaction::Transaction;
+ use crate::utils::{is_mapped, send_scale_transform};
+ use crate::window::{InitialConfigureState, Mapped, ResolvedWindowRules, Unmapped};
+@@ -532,8 +532,8 @@ impl State {
+         }
+ 
+         let hook = add_pre_commit_hook::<Self, _>(surface, move |state, _dh, surface| {
+-            let maybe_dmabuf = with_states(surface, |surface_data| {
+-                surface_data
++            let (maybe_dmabuf, acquire_point) = with_states(surface, |surface_data| {
++                let dmabuf = surface_data
+                     .cached_state
+                     .get::<SurfaceAttributes>()
+                     .pending()
+@@ -542,10 +542,13 @@ impl State {
+                     .and_then(|assignment| match assignment {
+                         BufferAssignment::NewBuffer(buffer) => get_dmabuf(buffer).cloned().ok(),
+                         _ => None,
+-                    })
++                    });
++                (dmabuf, pending_acquire_point(surface_data))
+             });
+             if let Some(dmabuf) = maybe_dmabuf {
+-                if let Ok((blocker, source)) = dmabuf.generate_blocker(Interest::READ) {
++                if let Some((blocker, source)) =
++                    buffer_ready_blocker(&dmabuf, acquire_point.as_ref())
++                {
+                     if let Some(client) = surface.client() {
+                         let res =
+                             state
+diff --git a/src/handlers/mod.rs b/src/handlers/mod.rs
+index ec857552..be57358d 100644
+--- a/src/handlers/mod.rs
++++ b/src/handlers/mod.rs
+@@ -29,6 +29,7 @@ use smithay::reexports::wayland_server::Resource;
+ use smithay::utils::{Logical, Point, Rectangle, Serial};
+ use smithay::wayland::compositor::{get_parent, with_states};
+ use smithay::wayland::dmabuf::{DmabufGlobal, DmabufHandler, DmabufState, ImportNotifier};
++use smithay::wayland::drm_syncobj::{DrmSyncobjHandler, DrmSyncobjState};
+ use smithay::wayland::drm_lease::{
+     DrmLease, DrmLeaseBuilder, DrmLeaseHandler, DrmLeaseRequest, DrmLeaseState, LeaseRejected,
+ };
+@@ -447,6 +448,12 @@ impl DmabufHandler for State {
+     }
+ }
+ 
++impl DrmSyncobjHandler for State {
++    fn drm_syncobj_state(&mut self) -> Option<&mut DrmSyncobjState> {
++        self.niri.drm_syncobj_state.as_mut()
++    }
++}
++
+ impl SessionLockHandler for State {
+     fn lock_state(&mut self) -> &mut SessionLockManagerState {
+         &mut self.niri.session_lock_state
+diff --git a/src/handlers/xdg_shell.rs b/src/handlers/xdg_shell.rs
+index 6477d65a..bb3dc148 100644
+--- a/src/handlers/xdg_shell.rs
++++ b/src/handlers/xdg_shell.rs
+@@ -1,6 +1,5 @@
+ use std::cell::Cell;
+ 
+-use calloop::Interest;
+ use niri_config::PresetSize;
+ use smithay::backend::input::InputTime;
+ use smithay::desktop::{
+@@ -41,6 +40,7 @@ use crate::input::resize_grab::ResizeGrab;
+ use crate::input::{AnyStartData, DOUBLE_CLICK_TIME};
+ use crate::layout::ActivateWindow;
+ use crate::niri::{CastTarget, PopupGrabState, State};
++use crate::utils::buffer_ready::{buffer_ready_blocker, pending_acquire_point};
+ use crate::utils::transaction::Transaction;
+ use crate::utils::{
+     get_monotonic_time, output_matches_name, send_scale_transform, update_tiled_state, ResizeEdge,
+@@ -1514,7 +1514,7 @@ pub fn add_mapped_toplevel_pre_commit_hook(toplevel: &ToplevelSurface) -> HookId
+             return;
+         };
+ 
+-        let (got_unmapped, dmabuf, commit_serial) = with_states(surface, |states| {
++        let (got_unmapped, dmabuf, acquire_point, commit_serial) = with_states(surface, |states| {
+             let (got_unmapped, dmabuf) = {
+                 let mut guard = states.cached_state.get::<SurfaceAttributes>();
+                 match guard.pending().buffer.as_ref() {
+@@ -1535,7 +1535,7 @@ pub fn add_mapped_toplevel_pre_commit_hook(toplevel: &ToplevelSurface) -> HookId
+                 .unwrap();
+             let serial = role.last_acked.as_ref().map(|c| c.serial);
+ 
+-            (got_unmapped, dmabuf, serial)
++            (got_unmapped, dmabuf, pending_acquire_point(states), serial)
+         });
+ 
+         let mut transaction_for_dmabuf = None;
+@@ -1585,7 +1585,7 @@ pub fn add_mapped_toplevel_pre_commit_hook(toplevel: &ToplevelSurface) -> HookId
+         };
+ 
+         if let Some((blocker, source)) =
+-            dmabuf.and_then(|dmabuf| dmabuf.generate_blocker(Interest::READ).ok())
++            dmabuf.and_then(|dmabuf| buffer_ready_blocker(&dmabuf, acquire_point.as_ref()))
+         {
+             if let Some(client) = surface.client() {
+                 let res = state
+diff --git a/src/niri.rs b/src/niri.rs
+index 1c175db2..b339e900 100644
+--- a/src/niri.rs
++++ b/src/niri.rs
+@@ -81,6 +81,7 @@ use smithay::wayland::compositor::{
+ };
+ use smithay::wayland::cursor_shape::CursorShapeManagerState;
+ use smithay::wayland::dmabuf::DmabufState;
++use smithay::wayland::drm_syncobj::DrmSyncobjState;
+ use smithay::wayland::fractional_scale::FractionalScaleManagerState;
+ use smithay::wayland::idle_inhibit::IdleInhibitManagerState;
+ use smithay::wayland::idle_notify::IdleNotifierState;
+@@ -320,6 +321,8 @@ pub struct Niri {
+     pub shm_state: ShmState,
+     pub output_manager_state: OutputManagerState,
+     pub dmabuf_state: DmabufState,
++    /// Explicit sync (linux-drm-syncobj-v1); the tty backend sets it up on the primary GPU.
++    pub drm_syncobj_state: Option<DrmSyncobjState>,
+     pub fractional_scale_manager_state: FractionalScaleManagerState,
+     pub seat_state: SeatState<State>,
+     pub tablet_state: TabletManagerState,
+@@ -2827,6 +2830,7 @@ impl Niri {
+             shm_state,
+             output_manager_state,
+             dmabuf_state,
++            drm_syncobj_state: None,
+             fractional_scale_manager_state,
+             seat_state,
+             tablet_state,
+diff --git a/src/utils/buffer_ready.rs b/src/utils/buffer_ready.rs
+new file mode 100644
+index 00000000..76cc725c
+--- /dev/null
++++ b/src/utils/buffer_ready.rs
+@@ -0,0 +1,124 @@
++//! Waiting for a client's new buffer to be ready before applying its commit.
++//!
++//! A client that uses explicit sync (linux-drm-syncobj-v1) sends an acquire point with the
++//! buffer; the GPU signals it once rendering into the buffer is done. Otherwise niri waits for
++//! the implicit fence on the dmabuf. On NVIDIA there is no implicit fence to wait for, so
++//! without the acquire point the commit was applied before the frame was finished.
++
++use std::io;
++
++use smithay::backend::allocator::dmabuf::{Dmabuf, DmabufBlocker, DmabufSource};
++use smithay::reexports::calloop::{
++    EventSource, Interest, Poll, PostAction, Readiness, Token, TokenFactory,
++};
++use smithay::wayland::compositor::{Blocker, BlockerState, SurfaceData};
++use smithay::wayland::drm_syncobj::{
++    DrmSyncPoint, DrmSyncPointBlocker, DrmSyncPointSource, DrmSyncobjCachedState,
++};
++
++/// The acquire point of the pending commit, if the client sent one.
++pub fn pending_acquire_point(surface_data: &SurfaceData) -> Option<DrmSyncPoint> {
++    surface_data
++        .cached_state
++        .get::<DrmSyncobjCachedState>()
++        .pending()
++        .acquire_point
++        .clone()
++}
++
++/// A blocker and event source that clear once `dmabuf` is ready to read: at `acquire_point`
++/// when the client sent one, else at the dmabuf's implicit fence.
++pub fn buffer_ready_blocker(
++    dmabuf: &Dmabuf,
++    acquire_point: Option<&DrmSyncPoint>,
++) -> Option<(BufferReadyBlocker, BufferReadySource)> {
++    if let Some(point) = acquire_point {
++        match point.generate_blocker() {
++            Ok((blocker, source)) => {
++                return Some((
++                    BufferReadyBlocker::SyncPoint(blocker),
++                    BufferReadySource::SyncPoint(source),
++                ));
++            }
++            Err(err) => warn!("error creating a syncobj blocker: {err:?}"),
++        }
++    }
++
++    let (blocker, source) = dmabuf.generate_blocker(Interest::READ).ok()?;
++    Some((
++        BufferReadyBlocker::Dmabuf(blocker),
++        BufferReadySource::Dmabuf(source),
++    ))
++}
++
++#[derive(Debug)]
++pub enum BufferReadyBlocker {
++    SyncPoint(DrmSyncPointBlocker),
++    Dmabuf(DmabufBlocker),
++}
++
++impl Blocker for BufferReadyBlocker {
++    fn state(&self) -> BlockerState {
++        match self {
++            Self::SyncPoint(blocker) => blocker.state(),
++            Self::Dmabuf(blocker) => blocker.state(),
++        }
++    }
++}
++
++#[derive(Debug)]
++pub enum BufferReadySource {
++    SyncPoint(DrmSyncPointSource),
++    Dmabuf(DmabufSource),
++}
++
++impl EventSource for BufferReadySource {
++    type Event = ();
++    type Metadata = ();
++    type Ret = io::Result<()>;
++    type Error = io::Error;
++
++    fn process_events<C>(
++        &mut self,
++        readiness: Readiness,
++        token: Token,
++        mut callback: C,
++    ) -> Result<PostAction, Self::Error>
++    where
++        C: FnMut(Self::Event, &mut Self::Metadata) -> Self::Ret,
++    {
++        match self {
++            Self::SyncPoint(source) => {
++                source.process_events(readiness, token, |(), _| callback((), &mut ()))
++            }
++            Self::Dmabuf(source) => {
++                source.process_events(readiness, token, |(), _| callback((), &mut ()))
++            }
++        }
++    }
++
++    fn register(&mut self, poll: &mut Poll, factory: &mut TokenFactory) -> calloop::Result<()> {
++        match self {
++            Self::SyncPoint(source) => source.register(poll, factory),
++            Self::Dmabuf(source) => source.register(poll, factory),
++        }
++    }
++
++    fn reregister(
++        &mut self,
++        poll: &mut Poll,
++        factory: &mut TokenFactory,
++    ) -> calloop::Result<()> {
++        match self {
++            Self::SyncPoint(source) => source.reregister(poll, factory),
++            Self::Dmabuf(source) => source.reregister(poll, factory),
++        }
++    }
++
++    fn unregister(&mut self, poll: &mut Poll) -> calloop::Result<()> {
++        match self {
++            Self::SyncPoint(source) => source.unregister(poll),
++            Self::Dmabuf(source) => source.unregister(poll),
++        }
++    }
++}
+diff --git a/src/utils/mod.rs b/src/utils/mod.rs
+index 6d513eb6..83efb0e3 100644
+--- a/src/utils/mod.rs
++++ b/src/utils/mod.rs
+@@ -37,6 +37,7 @@ use wayland_backend::server::Credentials;
+ use crate::handlers::KdeDecorationsModeState;
+ use crate::niri::ClientState;
+ 
++pub mod buffer_ready;
+ pub mod id;
+ pub mod region;
+ pub mod scale;
