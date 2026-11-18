@@ -4,3 +4,8 @@ repo-utils/
 # scripts that make it easier to test new configurations, etc.
 __pycache__/
 # python bytecode cache
+desktop/compositor/niri/overview-hud/PLAN.md
+desktop/compositor/niri/overview-hud/install-niri.sh
+# overview HUD working notes and the one-off niri installer
+*.html
+# design previews and mockups
