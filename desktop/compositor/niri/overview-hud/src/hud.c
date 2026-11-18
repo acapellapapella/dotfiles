@@ -425,6 +425,7 @@ typedef struct {
   GtkWidget *win, *area;
   int W, H, scale;
   gboolean portrait, shown;
+  gboolean closed;  // niri closed the layer surface; monitors_sync makes a new one
   double open_t;   // when the overview opened here
   gboolean drawn;  // has content on screen (kept while niri fades it out)
   gboolean sys_mode;
@@ -3029,6 +3030,14 @@ static void out_size(GtkWidget *w, GdkRectangle *a, gpointer data) {
   out_layout(o);
 }
 
+static gboolean monitors_sync(gpointer d);
+
+static gboolean on_closed(GtkWidget *w, GdkEvent *e, gpointer data) {
+  ((Out *)data)->closed = TRUE;
+  g_idle_add(monitors_sync, NULL);
+  return TRUE;  // keep the window; monitors_sync replaces it
+}
+
 static void out_add(GdkMonitor *mon) {
   Out *o = g_new0(Out, 1);
   o->mon = mon;
@@ -3040,6 +3049,8 @@ static void out_add(GdkMonitor *mon) {
   gtk_layer_set_namespace(GTK_WINDOW(o->win), "midve-hud");
   gtk_layer_set_layer(GTK_WINDOW(o->win), GTK_LAYER_SHELL_LAYER_BACKGROUND);
   gtk_layer_set_monitor(GTK_WINDOW(o->win), mon);
+  gtk_layer_set_respect_close(GTK_WINDOW(o->win), TRUE);
+  g_signal_connect(o->win, "delete-event", G_CALLBACK(on_closed), o);
   for (int e = 0; e < GTK_LAYER_SHELL_EDGE_ENTRY_NUMBER; e++) gtk_layer_set_anchor(GTK_WINDOW(o->win), e, TRUE);
   gtk_layer_set_exclusive_zone(GTK_WINDOW(o->win), -1);
   gtk_layer_set_keyboard_mode(GTK_WINDOW(o->win), GTK_LAYER_SHELL_KEYBOARD_MODE_NONE);
@@ -3063,6 +3074,57 @@ static void out_add(GdkMonitor *mon) {
   g_ptr_array_add(outs, o);
   // Mapped for good: niri shows it only in the overview (faded with its progress).
   gtk_widget_show_all(o->win);
+}
+
+static void out_free(Out *o) {
+  if (o->tick) gtk_widget_remove_tick_callback(o->area, o->tick);
+  for (int i = 0; i < NPANELS; i++) {
+    if (o->p[i].content) cairo_surface_destroy(o->p[i].content);
+    if (o->p[i].warped) cairo_surface_destroy(o->p[i].warped);
+  }
+  if (draw_o == o) draw_o = NULL;
+  g_ptr_array_remove(outs, o);
+  gtk_widget_destroy(o->win);
+  g_free(o);
+}
+
+// Keep one mapped HUD surface per monitor. A monitor that loses power (DP-1 after
+// power-off-monitors, or on resume) disappears and comes back as a new GdkMonitor, and niri
+// closes the layer surface on the old one; without this the HUD was gone from that output
+// until a restart. Runs on GTK's monitor signals and, in case one is missed, every 2 s.
+static gboolean monitors_sync(gpointer d) {
+  static gboolean busy;
+  if (busy) return d ? G_SOURCE_CONTINUE : G_SOURCE_REMOVE;
+  busy = TRUE;
+  GdkDisplay *dpy = gdk_display_get_default();
+  int n = gdk_display_get_n_monitors(dpy);
+  gboolean queried = FALSE;
+  // drop surfaces whose monitor is gone or that aren't mapped any more
+  for (guint i = outs->len; i-- > 0;) {
+    Out *o = g_ptr_array_index(outs, i);
+    gboolean alive = FALSE;
+    for (int m = 0; m < n; m++) alive |= gdk_display_get_monitor(dpy, m) == o->mon;
+    if (!alive || o->closed || !gtk_widget_get_mapped(o->win)) out_free(o);
+  }
+  for (int m = 0; m < n; m++) {
+    GdkMonitor *mon = gdk_display_get_monitor(dpy, m);
+    gboolean have = FALSE;
+    for (guint i = 0; i < outs->len; i++) have |= ((Out *)g_ptr_array_index(outs, i))->mon == mon;
+    if (have) continue;
+    if (!queried) {
+      outputs_query();
+      queried = TRUE;
+    }
+    out_add(mon);
+  }
+  if (queried) outs_sync();  // a new surface while the overview is open shows at once
+  busy = FALSE;
+  return d ? G_SOURCE_CONTINUE : G_SOURCE_REMOVE;
+}
+
+static void on_monitors_changed(GdkDisplay *dpy, GdkMonitor *mon, gpointer d) {
+  // let GTK finish setting the monitor up (model, geometry) first
+  g_timeout_add(300, monitors_sync, NULL);
 }
 
 // SIGUSR1 toggles system mode on the output where the overview is open (handy for a bind,
@@ -3096,6 +3158,9 @@ int main(int argc, char **argv) {
   outputs_query();
   GdkDisplay *dpy = gdk_display_get_default();
   for (int i = 0; i < gdk_display_get_n_monitors(dpy); i++) out_add(gdk_display_get_monitor(dpy, i));
+  g_signal_connect(dpy, "monitor-added", G_CALLBACK(on_monitors_changed), NULL);
+  g_signal_connect(dpy, "monitor-removed", G_CALLBACK(on_monitors_changed), NULL);
+  g_timeout_add_seconds(2, monitors_sync, GINT_TO_POINTER(1));
 
   session = g_bus_get_sync(G_BUS_TYPE_SESSION, NULL, NULL);
   system_bus = g_bus_get_sync(G_BUS_TYPE_SYSTEM, NULL, NULL);
