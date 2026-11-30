@@ -26,9 +26,9 @@ layout {
         urgent-color "#c46a80"
     }
 
-    // A soft, slightly lowered shadow reads as depth rather than a dark halo.
+    // Off to save VRAM (offscreen shadow textures).
     shadow {
-        on
+        off
         softness 28
         spread 2
         offset x=0 y=6
@@ -43,6 +43,7 @@ overview {
     zoom 0.26
     backdrop-color "#0b070a"
     workspace-shadow {
+        off
         softness 40
         spread 6
         offset x=0 y=12

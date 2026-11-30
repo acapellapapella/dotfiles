@@ -1,24 +1,6 @@
 // niri matches app-id/title as unanchored regexes: anchor them (^...$) so a
 // rule doesn't catch other apps whose id merely contains the same word.
 
-// All windows
-window-rule {
-    geometry-corner-radius 10
-    clip-to-geometry true
-}
-
-// ── Look ───────────────────────────────────────────────────────────────────
-
-// Kitty: translucency comes from kitty's own background_opacity, so the text
-// stays fully opaque; niri blurs the wallpaper behind it.
-window-rule {
-    match app-id="^kitty$"
-    background-effect {
-        xray true
-        blur true
-    }
-}
-
 // ── Floating windows ───────────────────────────────────────────────────────
 
 // Password prompts and portal dialogs have no parent window, so niri would

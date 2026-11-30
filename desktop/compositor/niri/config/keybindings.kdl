@@ -1,11 +1,11 @@
 binds {
     // Apps
-    Ctrl+Alt+T { spawn "kitty"; }
+    Ctrl+Alt+T { spawn "kitty" "--single-instance"; }
     Ctrl+Alt+F { spawn "nautilus"; }
     Mod+D { spawn "rofi" "-show" "drun"; }
 
     // Session
-    Mod+Ctrl+Escape { spawn-sh "niri-session save; niri msg action quit"; }
+    Mod+Ctrl+Escape { spawn-sh "niri msg action quit"; }
     Mod+Q { close-window; }
 
     // Screenshot

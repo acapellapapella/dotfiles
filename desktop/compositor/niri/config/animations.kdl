@@ -1,13 +1,8 @@
-// Workspace switches and column scrolling ease in and out: a spring starts at
-// full speed, which read as a jerk. The curve is nearly symmetric (peak speed
-// ~1.9× the average, was 2.6× with 0.3 0 0.2 1 at 340 ms), so a workspace
-// glides onto the monitor instead of snapping into place. The patched niri (zz-niri-overview-hud.patch)
-// stretches them with distance (time ∝ √distance, up to 2×), so jumping over
-// one doesn't run twice as fast. A switch interrupted by the next key repeat or
-// wheel step keeps its speed instead of restarting from rest (also the patch);
-// without that, every step braked and set off again. Window movement and resizing stay on
-// critically damped springs (damping-ratio 1.0): no wobble, smooth when
-// interrupted mid-way.
+// Workspace switches and column scrolling ease in and out (a spring starts at
+// full speed and reads as a jerk). The patched niri (zz-niri-overview-hud.patch)
+// stretches them with distance (time ∝ √distance, up to 2×) and keeps the speed
+// when a switch is interrupted by the next step. Window movement and resizing
+// use critically damped springs: no wobble, smooth when interrupted.
 
 animations {
     workspace-switch {
@@ -28,9 +23,8 @@ animations {
         spring damping-ratio=1.0 stiffness=850 epsilon=0.0001
     }
 
-    // Windows surface: they rise 14px into place while fading in and growing
-    // from 97%, and sink back 10px while fading out. The downward motion
-    // matches the lowered window shadow (layout.kdl).
+    // Windows rise 14px into place while fading in and growing from 97%, and
+    // sink 10px while fading out.
     window-open {
         duration-ms 260
         curve "cubic-bezier" 0.16 1 0.3 1
@@ -65,11 +59,9 @@ animations {
         "
     }
 
-    // The same curve and time as a workspace switch. A spring starts at full
-    // speed (the first frame jumped a third of the way) and settled in ~0.2 s,
-    // long before the camera reached the clicked card, so the full-size view
-    // kept sliding after the zoom. Clicking a card runs the switch on this
-    // exact animation (the patch keeps it unstretched), so both end together.
+    // Same curve and time as a workspace switch: clicking a card runs the
+    // switch on this animation (the patch keeps it unstretched), so both end
+    // together.
     overview-open-close {
         duration-ms 420
         curve "cubic-bezier" 0.42 0.0 0.35 1.0

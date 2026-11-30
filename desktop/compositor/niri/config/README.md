@@ -9,7 +9,7 @@ the repo root), so editing them in the repo applies live: niri reloads on save.
 include "layout.kdl"       // layout, decorations, overview
 include "windowrules.kdl"  // per-app rules
 include "keybindings.kdl"
-include "layerrules.kdl"   // rofi, notifications
+include "layerrules.kdl"   // rofi, overview HUD
 include "animations.kdl"
 include "cursor.kdl"
 ```
