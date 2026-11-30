@@ -12,7 +12,7 @@ install: midve-hud
 
 # Include paths for clangd (editors): `make compile_flags.txt`.
 compile_flags.txt: Makefile
-	{ echo -Wall; echo -Wextra; pkg-config --cflags $(PKGS) | tr ' ' '\n' | grep .; } > $@
+	{ echo -Wall; echo -Wextra; echo -Wno-unused-parameter; pkg-config --cflags $(PKGS) | tr ' ' '\n' | grep .; } > $@
 
 clean:
 	rm -f midve-hud

@@ -16,7 +16,4 @@ Terminal: kitty
 OS: Gentoo Linux
 ```
 
-What it looks like now:
-![preview](assets/preview.png)
-
 Idk why this exists. but perhaps it will serve as a kind of backup of my config and auto-scripts.
