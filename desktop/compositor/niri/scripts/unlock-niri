@@ -9,7 +9,11 @@
 # dead lock with it, and you unlock as usual.
 
 export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
-sock=$(ls "$XDG_RUNTIME_DIR" | grep -m1 '^wayland-[0-9]*$')
+sock=
+for s in "$XDG_RUNTIME_DIR"/wayland-[0-9]*; do
+    case "${s##*/}" in *.lock) continue ;; esac
+    [ -S "$s" ] && { sock=${s##*/}; break; }
+done
 if [ -z "$sock" ]; then
     echo "No niri session found in $XDG_RUNTIME_DIR." >&2
     exit 1

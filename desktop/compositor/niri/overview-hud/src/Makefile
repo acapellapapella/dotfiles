@@ -10,6 +10,10 @@ midve-hud: hud.c
 install: midve-hud
 	install -Dm755 midve-hud $(DEST)/midve-hud
 
+# Include paths for clangd (editors): `make compile_flags.txt`.
+compile_flags.txt: Makefile
+	{ echo -Wall; echo -Wextra; pkg-config --cflags $(PKGS) | tr ' ' '\n' | grep .; } > $@
+
 clean:
 	rm -f midve-hud
 

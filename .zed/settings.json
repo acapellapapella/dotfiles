@@ -1,0 +1,9 @@
+// The CSS here is GTK CSS (waybar, GTK themes): @define-color, @name colour
+// references and alpha()/shade() aren't web CSS, so the CSS server flags them.
+{
+  "languages": {
+    "CSS": {
+      "language_servers": ["!vscode-css-language-server", "..."]
+    }
+  }
+}

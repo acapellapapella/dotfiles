@@ -5,17 +5,22 @@ Only the folder icons change (symlinks to Papirus' own violet variants), so the
 system theme is untouched and package updates are picked up automatically.
 Safe to re-run.
 """
-import os, re, shutil
+import os
+import re
+import shutil
 
 SRC = '/usr/share/icons/Papirus'
 DARK_INDEX = '/usr/share/icons/Papirus-Dark/index.theme'
 DST = os.path.expanduser('~/.local/share/icons/Papirus-Dark-Plum')
 
-index = open(DARK_INDEX).read()
-sections = dict(re.findall(r'^\[([^\]]+/places)\]\n(.*?)(?=^\[|\Z)', index, re.M | re.S))
+with open(DARK_INDEX) as f:
+    index = f.read()
+sections: dict[str, str] = dict(
+    re.findall(r'^\[([^\]]+/places)\]\n(.*?)(?=^\[|\Z)', index, re.MULTILINE | re.DOTALL)
+)
 
 shutil.rmtree(DST, ignore_errors=True)
-dirs = []
+dirs: list[str] = []
 for d in sorted(sections):
     places = os.path.join(SRC, d)
     if not os.path.isdir(places):
@@ -37,9 +42,9 @@ for d in sorted(sections):
         dirs.append(d)
 
 with open(os.path.join(DST, 'index.theme'), 'w') as f:
-    f.write('[Icon Theme]\nName=Papirus-Dark-Plum\nComment=Papirus-Dark with violet folders\n')
-    f.write('Inherits=Papirus-Dark,breeze-dark,hicolor\n')
-    f.write('Directories=' + ','.join(dirs) + '\n\n')
+    _ = f.write('[Icon Theme]\nName=Papirus-Dark-Plum\nComment=Papirus-Dark with violet folders\n')
+    _ = f.write('Inherits=Papirus-Dark,breeze-dark,hicolor\n')
+    _ = f.write('Directories=' + ','.join(dirs) + '\n\n')
     for d in dirs:
-        f.write(f'[{d}]\n{sections[d].strip()}\n\n')
+        _ = f.write(f'[{d}]\n{sections[d].strip()}\n\n')
 print(f'{DST}: {len(dirs)} directories')

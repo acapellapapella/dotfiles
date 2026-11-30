@@ -10,6 +10,10 @@ niri-drops.so: drops.c waybar_cffi_module.h
 install: niri-drops.so
 	install -Dm755 niri-drops.so $(DEST)/niri-drops.so
 
+# Include paths for clangd (editors): `make compile_flags.txt`.
+compile_flags.txt: Makefile
+	{ echo -Wall; echo -Wextra; pkg-config --cflags $(PKGS) | tr ' ' '\n' | grep .; } > $@
+
 clean:
 	rm -f niri-drops.so
 

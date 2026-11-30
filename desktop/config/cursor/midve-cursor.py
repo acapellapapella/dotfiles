@@ -12,7 +12,21 @@ Bibata's own build config.
   midve-cursor.py                 build and install the theme
   midve-cursor.py --preview DIR   write a contact sheet at on-screen size
 """
-import glob, io, math, os, shutil, struct, subprocess, sys, tomllib
+from __future__ import annotations
+
+import glob
+import io
+import math
+import os
+import shutil
+import struct
+import subprocess
+import sys
+import tomllib
+from typing import TYPE_CHECKING, Any, TypedDict
+
+if TYPE_CHECKING:
+    from PIL.Image import Image as PILImage
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SRC = os.path.join(HERE, 'bibata-modern')
@@ -59,19 +73,31 @@ EXTRA = {
 }
 
 
-def recolor(svg_text):
+class Cursor(TypedDict):
+    files: list[str]
+    hot: tuple[int, int]
+    delay: int
+    aliases: list[str]
+
+
+def read_text(path: str) -> str:
+    with open(path) as f:
+        return f.read()
+
+
+def recolor(svg_text: str) -> str:
     for a, b in COLORS.items():
         svg_text = svg_text.replace(a, b).replace(a.lower(), b)
     return svg_text
 
 
-def load_config():
+def load_config() -> dict[str, Cursor]:
     with open(os.path.join(SRC, 'x.build.toml'), 'rb') as f:
-        cfg = tomllib.load(f)['cursors']
+        cfg: dict[str, dict[str, Any]] = tomllib.load(f)['cursors']
     fb = cfg.pop('fallback_settings')
-    cursors = {}
+    cursors: dict[str, Cursor] = {}
     for key, c in cfg.items():
-        png = c['png']
+        png: str = c['png']
         if '*' in png:  # animated: a directory of numbered frames
             stem = png.split('-*')[0]
             files = sorted(glob.glob(os.path.join(SRC, 'svg', stem, f'{stem}-*.svg')))
@@ -90,21 +116,21 @@ def load_config():
 
 # ── Rendering and Xcursor packing ───────────────────────────────────────────
 
-def render(svg_text, px):
+def render(svg_text: str, px: int) -> PILImage:
     from PIL import Image
-    png = subprocess.run(['rsvg-convert', '-w', str(px), '-h', str(px)], input=svg_text.encode(),
+    png: bytes = subprocess.run(['rsvg-convert', '-w', str(px), '-h', str(px)], input=svg_text.encode(),
                          capture_output=True, check=True).stdout
     return Image.open(io.BytesIO(png)).convert('RGBA')
 
 
-def premultiplied_bgra(img):
+def premultiplied_bgra(img: PILImage) -> bytes:
     # Xcursor pixels are premultiplied ARGB32, little-endian (bytes B G R A).
     return img.convert('RGBa').tobytes('raw', 'BGRa')
 
 
-def xcursor(frames_by_size, hot, delay):
+def xcursor(frames_by_size: dict[int, list[PILImage]], hot: tuple[int, int], delay: int) -> bytes:
     """frames_by_size: {nominal: [PIL images]}; hot in the 256-unit source grid."""
-    chunks = []
+    chunks: list[tuple[int, bytes]] = []
     for nominal, frames in frames_by_size.items():
         k = nominal / 256
         hx, hy = min(nominal - 1, round(hot[0] * k)), min(nominal - 1, round(hot[1] * k))
@@ -121,7 +147,7 @@ def xcursor(frames_by_size, hot, delay):
     return header + toc + body
 
 
-def preview(out_dir):
+def preview(out_dir: str) -> None:
     """Every cursor as it appears on the 1.4× monitor (48 px scaled to 34)."""
     from PIL import Image, ImageDraw
     cursors = load_config()
@@ -132,19 +158,19 @@ def preview(out_dir):
     d = ImageDraw.Draw(sheet)
     for i, name in enumerate(names):
         files = cursors[name]['files']
-        svg_text = recolor(open(files[len(files) // 3]).read())
-        im = render(svg_text, 48).resize((34, 34), Image.LANCZOS)
+        svg_text = recolor(read_text(files[len(files) // 3]))
+        im = render(svg_text, 48).resize((34, 34), Image.Resampling.LANCZOS)
         x, y = (i % cols) * cw, (i // cols) * ch
         d.rectangle([x, y + 40, x + cw - 1, y + 78], fill='#ece0ee')
         sheet.alpha_composite(im, (x + 15, y + 3))
         sheet.alpha_composite(im, (x + 15, y + 42))
         d.text((x + 2, y + 79), name[:11], fill='#9a8a98')
     os.makedirs(out_dir, exist_ok=True)
-    sheet.resize((sheet.width * 2, sheet.height * 2), Image.NEAREST).save(os.path.join(out_dir, 'sheet.png'))
+    sheet.resize((sheet.width * 2, sheet.height * 2), Image.Resampling.NEAREST).save(os.path.join(out_dir, 'sheet.png'))
     print(os.path.join(out_dir, 'sheet.png'))
 
 
-def main():
+def main() -> None:
     if '--preview' in sys.argv:
         preview(sys.argv[sys.argv.index('--preview') + 1])
         return
@@ -153,10 +179,10 @@ def main():
     out = os.path.join(DST, 'cursors')
     os.makedirs(out)
     for name, c in cursors.items():
-        svgs = [recolor(open(f).read()) for f in c['files']]
+        svgs = [recolor(read_text(f)) for f in c['files']]
         by_size = {s: [render(t, s) for t in svgs] for s in SIZES}
         with open(os.path.join(out, name), 'wb') as f:
-            f.write(xcursor(by_size, c['hot'], c['delay'] if len(svgs) > 1 else 0))
+            _ = f.write(xcursor(by_size, c['hot'], c['delay'] if len(svgs) > 1 else 0))
     for name, c in cursors.items():
         for alias in c['aliases']:
             if not os.path.lexists(os.path.join(out, alias)):
@@ -165,7 +191,7 @@ def main():
         if not os.path.lexists(os.path.join(out, alias)) and os.path.exists(os.path.join(out, target)):
             os.symlink(target, os.path.join(out, alias))
     with open(os.path.join(DST, 'index.theme'), 'w') as f:
-        f.write('[Icon Theme]\nName=midve\nComment=Bibata Modern in plum and lilac\n')
+        _ = f.write('[Icon Theme]\nName=midve\nComment=Bibata Modern in plum and lilac\n')
     print(DST)
 
 

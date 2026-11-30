@@ -1,10 +1,17 @@
 # Warm plum wallpaper: soft gaussian glows over a dark diagonal gradient + fine grain.
-import sys, numpy as np
+import sys
+
+import numpy as np
 from PIL import Image
 
-def hexrgb(h): return np.array([int(h[i:i+2],16) for i in (1,3,5)], dtype=np.float32)
+Glow = tuple[float, float, float, str, float]
 
-def render(w, h, glows, out, seed=7):
+
+def hexrgb(h: str) -> np.ndarray:
+    return np.array([int(h[i:i + 2], 16) for i in (1, 3, 5)], dtype=np.float32)
+
+
+def render(w: int, h: int, glows: list[Glow], out: str, seed: int = 7) -> None:
     y, x = np.mgrid[0:h, 0:w].astype(np.float32)
     u, v = x / w, y / h
     t = np.clip((u * 0.6 + v * 0.4), 0, 1)[..., None]
@@ -21,13 +28,14 @@ def render(w, h, glows, out, seed=7):
     img += rng.normal(0, 2.2, img.shape).astype(np.float32)
     Image.fromarray(np.clip(img, 0, 255).astype(np.uint8)).save(out, optimize=True)
 
-wide = [  # (x, y, radius·max-side, color, opacity)
+
+wide: list[Glow] = [  # (x, y, radius·max-side, color, opacity)
     (0.80, 0.18, 0.40, '#9a72a6', 0.62),   # lilac, top right
     (0.16, 0.92, 0.46, '#74304a', 0.66),   # wine, bottom left
     (0.56, 0.80, 0.24, '#d89a84', 0.36),   # warm peach, low centre
     (0.34, 0.16, 0.24, '#dcc3e4', 0.14),   # pale lilac light
 ]
-tall = [
+tall: list[Glow] = [
     (0.85, 0.12, 0.40, '#9a72a6', 0.62),
     (0.10, 0.90, 0.48, '#74304a', 0.66),
     (0.60, 0.62, 0.26, '#d89a84', 0.34),
