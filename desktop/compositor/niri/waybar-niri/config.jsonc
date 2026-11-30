@@ -41,12 +41,12 @@
 
     "custom/spotify": {
       // https://github.com/acapellapapella/dbus-media-track — prints an empty
-      // line while paused, which hides the module.
+      // line while paused, which hides the module. No "interval": with one
+      // (even 0) waybar waits for the command to exit, and this one never does.
       "exec": "~/.local/bin/dbus-media-track --service --player spotify --artist \"—\" --title",
       "escape": true,
       "max-length": 60,
       "return-type": "plain",
-      "interval": 0,
       "tooltip": false
     },
 
