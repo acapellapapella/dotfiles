@@ -20,7 +20,7 @@
 
 window {
     width: 880px;
-    background-color: rgba(20,15,20,0.55);
+    background-color: rgba(20,15,20,0.82);
     border: 1px;
     border-color: @border;
     border-radius: 22px;

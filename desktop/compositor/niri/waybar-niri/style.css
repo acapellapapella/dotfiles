@@ -3,7 +3,7 @@
    The muted label words are coloured in config.jsonc (Pango markup); this
    file does the surface, spacing and states. */
 
-@define-color glass    rgba(18, 13, 18, 0.70);
+@define-color glass    rgba(18, 13, 18, 0.82);
 @define-color edge     rgba(236, 224, 238, 0.10);
 @define-color hover    rgba(236, 224, 238, 0.08);
 @define-color text     #ece0ee;
